@@ -1,0 +1,13 @@
+node_modules
+**/node_modules
+**/.next
+.git
+.env
+.env.*
+data
+backups
+*.sql
+*.sql.gz
+*.csv
+screenshots
+SESSION_PROMPT.md

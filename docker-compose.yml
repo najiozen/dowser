@@ -1,0 +1,107 @@
+name: dowser
+
+x-app-env: &app-env
+  DATABASE_URL: ${DATABASE_URL}
+  DRY_RUN: ${DRY_RUN:-true}
+  TZ: ${TZ:-Europe/Istanbul}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      retries: 10
+
+  migrate:
+    build: { context: ., dockerfile: docker/app.Dockerfile, target: tools }
+    environment:
+      <<: *app-env
+      ADMIN_EMAIL: ${ADMIN_EMAIL}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+    depends_on: { postgres: { condition: service_healthy } }
+    restart: "no"
+
+  web:
+    build: { context: ., dockerfile: docker/app.Dockerfile, target: web }
+    restart: unless-stopped
+    environment:
+      <<: *app-env
+      SESSION_SECRET: ${SESSION_SECRET}
+      # {port} her hesabın noVNC portuyla değişir (yuva N → 6080+N)
+      NOVNC_URL_TEMPLATE: ${NOVNC_URL_TEMPLATE:-http://localhost:{port}/vnc.html?autoconnect=1&resize=scale}
+      BROWSER_CONTROL_URL: http://browser:7000
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+    # Sunucuda doğrudan internete açmayın; önüne HTTPS'li reverse proxy (Caddy/Traefik) koyun
+    ports: ["127.0.0.1:3000:3000"]
+    volumes: [screenshots:/data/screenshots:ro]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  worker:
+    build: { context: ., dockerfile: docker/app.Dockerfile, target: worker }
+    restart: unless-stopped
+    environment:
+      <<: *app-env
+      # Tek worker bütün LinkedIn hesaplarını çalıştırır; yuva N'nin tarayıcısı browser:9300+N
+      CDP_HOST: browser
+      CDP_BASE_PORT: "9300"
+      BROWSER_CONTROL_URL: http://browser:7000
+      SCREENSHOT_DIR: /data/screenshots
+    volumes: [screenshots:/data/screenshots]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      browser: { condition: service_started }
+
+
+  ai:
+    build: { context: ., dockerfile: docker/app.Dockerfile, target: ai }
+    restart: unless-stopped
+    environment:
+      <<: *app-env
+      # İkisinden biri yeterli: API anahtarı (önerilen) veya `claude setup-token` ile alınan abonelik token'ı
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
+      AI_MODEL_RESEARCH: ${AI_MODEL_RESEARCH:-sonnet}
+      AI_MODEL_SCORE: ${AI_MODEL_SCORE:-haiku}
+      AI_MODEL_DRAFT: ${AI_MODEL_DRAFT:-sonnet}
+      AI_MODEL_CLASSIFY: ${AI_MODEL_CLASSIFY:-sonnet}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      # Mesajlarda otomatik onaylanabilecek link alan adları (virgülle); toplantı linki her zaman izinli
+      ALLOWED_LINK_DOMAINS: ${ALLOWED_LINK_DOMAINS:-}
+      # Bilgi bankası dosyası; boşsa apps/ai/knowledge/company.md, o da yoksa knowledge.example.md
+      KNOWLEDGE_FILE: ${KNOWLEDGE_FILE:-}
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  browser:
+    build: { context: ., dockerfile: docker/browser.Dockerfile }
+    restart: unless-stopped
+    shm_size: 2gb
+    # Chromium sandbox'ı namespace açabilsin diye (Docker'ın varsayılan seccomp profili engelliyor)
+    security_opt: [seccomp=unconfined]
+    environment:
+      VNC_PASSWORD: ${VNC_PASSWORD}
+      MAX_SLOTS: "20"
+    # Her hesap bir yuva: /profiles/N. Eski tek hesaplı profiller yuva 0 (ana hesap) ve 1'e (ilk gönderim hesabı) bağlanır
+    volumes:
+      - browser-profiles:/profiles
+      - browser-profile:/profiles/0
+      - browser-sender-profile:/profiles/1
+    # noVNC yalnızca localhost'ta (yuva N → 6080+N); uzaktan erişim için SSH tüneli veya auth'lu reverse proxy kullanın
+    ports: ["127.0.0.1:6080-6099:6080-6099"]
+
+
+volumes:
+  pgdata:
+  browser-profile:
+  browser-sender-profile:
+  browser-profiles:
+  screenshots:

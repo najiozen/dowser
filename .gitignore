@@ -1,0 +1,42 @@
+# Dependencies and build output
+node_modules
+.next
+dist
+*.tsbuildinfo
+next-env.d.ts
+__pycache__/
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Data that must never be committed
+data/
+backups/
+*.sql
+*.sql.gz
+*.dump
+*.csv
+*.sqlite
+*.sqlite3
+*.db
+/screenshots/
+**/data/screenshots/
+*.log
+
+# Browser profiles (LinkedIn sessions)
+profiles/
+browser-profile*/
+chrome-profile*/
+user-data-dir/
+
+# Private knowledge file (the example stays tracked)
+apps/ai/knowledge/company.md
+**/knowledge/company.md
+
+# Local notes
+SESSION_PROMPT.md
+.DS_Store

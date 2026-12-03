@@ -1,0 +1,337 @@
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "debian-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  MEMBER
+}
+
+enum Language {
+  TR
+  EN
+  DE
+}
+
+enum CampaignMode {
+  APPROVAL
+  AUTO
+}
+
+enum ProspectStatus {
+  FOUND
+  SCORED
+  DISQUALIFIED
+  INVITE_PENDING
+  INVITED
+  CONNECTED
+  MESSAGED
+  REPLIED
+  MEETING
+  WON
+  LOST
+  OPTED_OUT
+}
+
+enum MessageDirection {
+  OUTBOUND
+  INBOUND
+}
+
+enum MessageKind {
+  INVITE_NOTE
+  FIRST_MESSAGE
+  FOLLOW_UP
+  REPLY
+}
+
+enum MessageStatus {
+  DRAFT
+  APPROVED
+  SENT
+  FAILED
+  REJECTED
+  RECEIVED
+}
+
+enum ReplyClass {
+  INTERESTED
+  LATER
+  NOT_INTERESTED
+  REFERRAL
+  QUESTION
+  OTHER
+}
+
+enum ActionType {
+  SEARCH
+  VIEW_PROFILE
+  VIEW_COMPANY
+  INVITE
+  MESSAGE
+  INBOX_SCAN
+  ACCEPTANCE_CHECK
+  SESSION_CHECK
+  AI_TASK
+  SYSTEM
+}
+
+enum ActionResult {
+  OK
+  SKIPPED
+  FAILED
+  BLOCKED
+  DRY_RUN
+}
+
+enum AlertLevel {
+  INFO
+  WARNING
+  CRITICAL
+}
+
+enum BlacklistKind {
+  COMPANY
+  PERSON
+  DOMAIN
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  name         String
+  passwordHash String
+  role         Role     @default(MEMBER)
+  createdAt    DateTime @default(now())
+}
+
+model Campaign {
+  id           String       @id @default(cuid())
+  name         String
+  /// Kampanyada öne çıkarılacak ürün/hizmet (bilgi bankasındaki adıyla, serbest metin). Boşsa AI kişiye göre seçer
+  offering     String?
+  language     Language     @default(TR)
+  mode         CampaignMode @default(APPROVAL)
+  active       Boolean      @default(false)
+  /// { keywords, titles[], industries[], locations[], companySizes[], salesNavigatorUrl? }
+  filters      Json         @default("{}")
+  /// [{ step, kind, delayDays, guidance }]
+  sequence     Json         @default("[]")
+  minScore     Int          @default(60)
+  /// Worker'ın kaldığı arama sayfası; sonuçlar bitince searchExhausted=true
+  searchPage      Int       @default(1)
+  searchExhausted Boolean   @default(false)
+  lastSearchAt    DateTime?
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  prospects    Prospect[]
+  targets      CampaignTarget[]
+}
+
+model Company {
+  id            String     @id @default(cuid())
+  name          String
+  linkedinUrl   String?    @unique
+  website       String?
+  industry      String?
+  employeeCount String?
+  location      String?
+  researchNote  String?
+  /// LinkedIn şirket "Hakkında" sayfasının ham metni (AI araştırması için)
+  aboutText      String?
+  aboutFetchedAt DateTime?
+  /// ["Yeni pazaryerine açılıyor", "Depo sorumlusu arıyor", ...]
+  signals       Json       @default("[]")
+  fitScore      Int?
+  researchedAt  DateTime?
+  /// Şirketin geldiği hedef liste (ör. "partner-directory") ve o listedeki kimliği
+  source        String?
+  sourceRef     String?
+  /// Listede kayıtlı yönetici (firma sahibi ya da yetkili)
+  managerName   String?
+  /// Listeden gelen ham bilgi: yetki, uzmanlık ürünleri, çalışan aralığı, şehir, adres
+  sourceData    Json?
+  /// Bizimle rakip mi: NONE | ADJACENT (yakın iş, ör. aynı alanda danışmanlık) | DIRECT (bizimkine benzer kendi ürünü var)
+  competitor     String?
+  competitorNote String?
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+  prospects     Prospect[]
+  targets       CampaignTarget[]
+
+  @@unique([source, sourceRef])
+}
+
+/// Kampanyanın hedef listeden gelen şirketleri. Kişiler bu şirketlerde adla/rolle aranır
+model CampaignTarget {
+  id         String    @id @default(cuid())
+  campaignId String
+  campaign   Campaign  @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  companyId  String
+  company    Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  /// Büyük olan önce araştırılır ve aranır
+  priority   Int       @default(0)
+  /// PENDING → (AI araştırması) READY | SKIPPED → (LinkedIn araması) SEARCHED
+  status     String    @default("PENDING")
+  note       String?
+  searchedAt DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@unique([campaignId, companyId])
+  @@index([campaignId, status, priority])
+}
+
+model Prospect {
+  id             String         @id @default(cuid())
+  linkedinUrl    String         @unique
+  fullName       String
+  headline       String?
+  title          String?
+  location       String?
+  about          String?
+  profileData    Json?
+  /// Profil sayfasının ham metni: seçiciler bozulsa bile AI okuyabilir
+  profileText      String?
+  profileFetchedAt DateTime?
+  connectionDegree String?
+  status         ProspectStatus @default(FOUND)
+  score          Int?
+  scoreReason    String?
+  /// Puan raporu: kriter dökümü, karar verici mi, riskler (ScoreDetails, @dowser/shared)
+  scoreDetails   Json?
+  /// AI'ın bilgi bankasındaki ürün/hizmetlerden bu kişi için önerdiği (serbest metin)
+  suggestedOffering String?
+  sequenceStep   Int            @default(0)
+  nextActionAt   DateTime?
+  lastContactAt  DateTime?
+  /// Daveti gönderen ve sohbeti yürüten LinkedIn hesabı (AccountHealth.id). Davetten önce boş
+  senderAccount  String?
+  companyId      String?
+  company        Company?       @relation(fields: [companyId], references: [id])
+  campaignId     String?
+  campaign       Campaign?      @relation(fields: [campaignId], references: [id])
+  messages       Message[]
+  actions        ActionLog[]
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  @@index([status])
+  @@index([campaignId, status])
+  @@index([senderAccount, status])
+}
+
+model Message {
+  id         String           @id @default(cuid())
+  prospectId String
+  prospect   Prospect         @relation(fields: [prospectId], references: [id], onDelete: Cascade)
+  direction  MessageDirection
+  kind       MessageKind
+  step       Int              @default(0)
+  body       String
+  status     MessageStatus
+  aiReason   String?
+  replyClass ReplyClass?
+  variant    String?
+  /// DRY_RUN modunda "gönderildi" sayılan mesaj (LinkedIn'e gitmedi)
+  dryRun     Boolean          @default(false)
+  /// Davet notsuz gönderilsin (onay kuyruğunda "Notsuz gönder" seçildi)
+  withoutNote Boolean         @default(false)
+  approvedBy String?
+  approvedAt DateTime?
+  sentAt     DateTime?
+  /// Karşı tarafın mesajı gördüğü an (gelen kutusu taramasında "gördü" işareti ilk algılandığında)
+  seenAt     DateTime?
+  error      String?
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+
+  @@index([status])
+  @@index([prospectId, createdAt])
+}
+
+model ActionLog {
+  id         String       @id @default(cuid())
+  type       ActionType
+  result     ActionResult
+  detail     String?
+  error      String?
+  screenshot String?
+  /// AI_TASK kayıtlarında claude -p çağrısının maliyeti
+  costUsd    Float?
+  /// İşlemi yapan LinkedIn hesabı (AccountHealth.id); AI kayıtlarında boş
+  accountId  String?
+  prospectId String?
+  prospect   Prospect?    @relation(fields: [prospectId], references: [id], onDelete: SetNull)
+  createdAt  DateTime     @default(now())
+
+  @@index([createdAt])
+  @@index([type, createdAt])
+  @@index([accountId, type, createdAt])
+}
+
+model AccountHealth {
+  id              String    @id @default("linkedin")
+  /// Arayüzde gösterilen görev: "Gönderici (davet, mesaj)" ya da "Analiz (arama, profil)". Worker yazar
+  role            String?
+  /// Tarayıcı konteynerindeki yuva: ekran, Chromium profili, noVNC 6080+slot, CDP 9300+slot
+  slot            Int?      @unique
+  /// Kullanıcının verdiği ad (ör. "Ali – analiz"); boşsa LinkedIn hesap adı gösterilir
+  label           String?
+  sessionOk       Boolean   @default(false)
+  paused          Boolean   @default(true)
+  pauseReason     String?   @default("LinkedIn hesabı henüz bağlanmadı")
+  warmupStartedAt DateTime?
+  accountName           String?
+  lastInboxScanAt       DateTime?
+  lastAcceptanceCheckAt DateTime?
+  lastCheckAt     DateTime?
+  workerHeartbeat DateTime?
+  aiHeartbeat     DateTime?
+  /// Worker'ın şu an yaptığı iş; null ise boşta (canlı akışta gösterilir)
+  activity        String?
+  /// İşin ayrıntısı (kişi, kampanya) ya da boştayken nedeni
+  activityDetail  String?
+  activitySince   DateTime?
+  /// Boştayken bir sonraki işin en erken başlayacağı an
+  nextTaskAt      DateTime?
+  /// AI servisinin şu an çalıştırdığı görev; null ise boşta
+  aiActivity      String?
+  aiActivitySince DateTime?
+  updatedAt       DateTime  @updatedAt
+}
+
+model Alert {
+  id        String     @id @default(cuid())
+  level     AlertLevel
+  title     String
+  detail    String?
+  resolved  Boolean    @default(false)
+  /// Uyarıyı doğuran LinkedIn hesabı (AccountHealth.id); hesap yeniden başlatılınca yalnız onun kritik uyarıları kapanır
+  accountId String?
+  createdAt DateTime   @default(now())
+
+  @@index([resolved, createdAt])
+}
+
+model Blacklist {
+  id        String        @id @default(cuid())
+  kind      BlacklistKind
+  value     String
+  reason    String?
+  createdAt DateTime      @default(now())
+
+  @@unique([kind, value])
+}
+
+model Setting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+}

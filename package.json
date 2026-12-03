@@ -1,0 +1,20 @@
+{
+  "name": "dowser",
+  "private": true,
+  "workspaces": ["packages/*", "apps/*"],
+  "scripts": {
+    "dev:web": "npm run dev -w @dowser/web",
+    "build": "npm run build -w @dowser/web",
+    "db:generate": "npm run generate -w @dowser/db",
+    "db:push": "npm run push -w @dowser/db",
+    "db:seed": "npm run seed -w @dowser/db",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "tsx": "4.20.6",
+    "vitest": "3.2.4",
+    "@types/node": "22.18.12"
+  }
+}
